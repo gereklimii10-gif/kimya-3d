@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>3D Kimya Tepkime Stüdyosu — Otomatik Ürün + Öneriler</title>
+
+<!-- Import Map -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.161.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.161.0/examples/jsm/"
+  }
+}
+</script>
+
+<style>
+:root{
+  --bg:#0b0f14; --panel:#111a27; --muted:#a8bdd1; --text:#eaf4ff; --line:#1e2a38;
+  --ok:#c9ffd8; --warn:#ffd3cf;
+}
+*{ box-sizing:border-box }
+html,body{ height:100% }
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font-family: system-ui,-apple-system,Segoe UI,Roboto,Ubuntu
+}
+.app{
+  display:grid; grid-template-columns: 380px 1fr; grid-template-rows: auto 1fr;
+  gap:12px; padding:12px; height:100%; min-height:0;
+}
+header{
+  grid-column:1/-1; display:flex; gap:12px; align-items:center; flex-wrap:wrap;
+  background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px;
+  position:sticky; top:0; z-index:5;
+}
+h1{ font-size:16px; margin:0 }
+.controls{ display:flex; gap:8px; flex-wrap:wrap }
+.btn, input[type="range"]{
+  background:#0e1621; border:1px solid var(--line); color:#eaf4ff;
+  border-radius:10px; padding:6px 10px; cursor:pointer;
+}
+.btn{ display:inline-flex; gap:6px; align-items:center }
+.btn:disabled{ opacity:.6; cursor:not-allowed }
+.badge{ padding:4px 8px; border:1px solid var(--line); border-radius:999px; color:#a8bdd1; background:#0e1621; font-size:12px }
+
+.sidebar{ display:flex; flex-direction:column; gap:12px; min-height:0; overflow:auto }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px }
+.card h2{ font-size:14px; margin:0 0 8px; color:#d6e7f7 }
+.small{ font-size:12px; color:#a8bdd1 }
+
+/* Kaydırmalı büyük palet */
+.palette{
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
+  max-height:calc(100vh - 520px); overflow:auto; padding-right:4px;
+}
+.mol-tile{
+  border:1px dashed var(--line); border-radius:10px; padding:10px; text-align:center;
+  user-select:none; background:#0e1621; cursor:grab; transition:transform .12s, box-shadow .12s;
+}
+.mol-tile:active{ cursor:grabbing }
+.mol-name{ font-size:13px; margin-top:6px; color:#a8bdd1 }
+.mol-tile.compatible{ box-shadow:0 0 0 2px #2a80ff; transform:scale(1.02) }
+.mol-tile.incompatible{ opacity:.5 }
+
+.legend{ display:flex; flex-wrap:wrap; gap:6px }
+.legend-item{
+  display:flex; align-items:center; gap:6px; background:#0e1621;
+  border:1px solid var(--line); padding:4px 8px; border-radius:999px; font-size:12px
+}
+.legend-dot{ width:10px; height:10px; border-radius:50% }
+
+.dropwrap{ display:grid; gap:8px }
+.dropwrap>label{ font-size:12px; color:#a8bdd1 }
+.dropzone{
+  border:2px dashed #294060; border-radius:12px; padding:8px; min-height:56px;
+  display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#0d1520;
+}
+.tag{
+  background:#132131; border:1px solid var(--line); border-radius:999px;
+  padding:4px 8px; display:flex; gap:6px; align-items:center; font-size:12px
+}
+.tag .qty{ padding:2px 6px; border-radius:6px; background:#0b1421; color:#bfe4ff; border:1px solid #21334a }
+.tag button{ background:transparent; border:none; color:#83bfff; cursor:pointer }
+
+.kpill{ display:inline-flex; align-items:center; gap:6px; background:#0e1621; border:1px solid var(--line); padding:6px 8px; border-radius:999px; font-size:12px }
+.info{ display:grid; grid-template-columns: 1fr; gap:8px; margin-top:8px; font-size:13px; color:#a8bdd1 }
+.row{ display:flex; justify-content:space-between; gap:8px; align-items:flex-start; flex-wrap:wrap }
+.equation{ font-family: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace; color:#bfe4ff }
+
+.scene{ position:relative; background:#08121c; border:1px solid var(--line); border-radius:12px; overflow:hidden; min-height:0 }
+#viewport{ position:absolute; inset:0 }
+#fps{
+  position:absolute; right:10px; bottom:8px; background:#0a131eaa;
+  border:1px solid var(--line); border-radius:8px; padding:3px 6px; font-size:11px; color:#b3cde6
+}
+.warn{ color:var(--warn) } .ok{ color:var(--ok) }
+
+@media (max-width:980px){
+  .app{ grid-template-columns:1fr; grid-template-rows:auto auto 1fr }
+  .palette{ max-height:40vh }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>3D Kimya Tepkime Stüdyosu</h1>
+    <div class="controls">
+      <button id="btnPlay" class="btn">▶ Başlat</button>
+      <button id="btnPause" class="btn" disabled>⏸ Durdur</button>
+      <button id="btnReset" class="btn">⟲ Sıfırla</button>
+      <span class="badge">Hız: <span id="speedVal">1.0x</span></span>
+      <input id="speed" type="range" min="0.25" max="2.0" step="0.05" value="1.0" />
+      <button id="btnCam" class="btn">📷 Kamera Sıfırla</button>
+      <button id="btnAuto" class="btn">⤾ Otomatik Döndür: Kapalı</button>
+      <button id="btnGrid" class="btn">🧭 Kılavuz: Kapalı</button>
+    </div>
+    <span class="badge" id="status">Hazır</span>
+  </header>
+
+  <!-- Sol panel -->
+  <div class="sidebar">
+    <div class="card">
+      <h2>Molekül Paleti (sürükle & bırak)</h2>
+      <div class="palette" id="palette"></div>
+      <div class="info">
+        <div class="row"><span>İpucu:</span><span>Paletten molekülü <b>Reaktanlar</b> kutusuna sürükle. Bir moleküle <b>tek tıkla</b> onunla tepkimeye girebilecek <b>uygun reaktanları</b> gör.</span></div>
+      </div>
+    </div>
+
+    <div class="card dropwrap">
+      <label>Reaktanlar</label>
+      <div id="reactantsDZ" class="dropzone"></div>
+
+      <div class="info">
+        <div class="row"><span>Denklem:</span><span id="eqn" class="equation">—</span></div>
+        <div class="row"><span>Denge durumu:</span><span id="balance">—</span></div>
+        <div class="row"><span>Denge Asistanı:</span><span id="assistant">Eksik element olursa <b>hangi türü/katsayıyı eklersen dengeleneceğini</b> açıkça söyler.</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Uyumlu Reaktan Önerileri</h2>
+      <div id="compat" class="info small">Paletten bir moleküle <b>tek tık</b> veya reaktan etiketine tıklayın. Öneriler listelenir, palet uyumluları vurgular.</div>
+    </div>
+
+    <div class="card">
+      <h2>Tepkime Özellikleri</h2>
+      <div id="rxninfo" class="info">
+        <div><span class="kpill"><b>Tür:</b> —</span></div>
+        <div><span class="kpill"><b>Termokimya:</b> —</span></div>
+        <div><span class="kpill"><b>Açıklama:</b> Uygun reaktanları ekleyince otomatik gösterilir.</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lejant</h2>
+      <div id="legend" class="legend"></div>
+    </div>
+  </div>
+
+  <!-- Sağ: 3D sahne -->
+  <div class="scene">
+    <div id="viewport"></div>
+    <div id="fps">fps</div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ========== Veri ========== */
+// CPK’ya yakın renkler (kısa set)
+const COLORS = {
+  H:0xffffff, C:0x333333, O:0xff3030, N:0x3050f8, Na:0x1e90ff, K:0x8ab4ff, Cl:0x00df7f, S:0xffff30, Ca:0xb0b0b0,
+  Fe:0xb7410e, Ag:0xc0c0c0, Cu:0xb87333, Ba:0xb0b0ff
+};
+
+// Reaktan havuzu (GENİŞ) — parantezli anahtarlar tırnaklı
+const FORMULAE = {
+  // elementer ve küçük moleküller
+  "H2":"H2", "O2":"O2", "N2":"N2", "Cl2":"Cl2", "O3":"O3", "CO":"CO", "CO2":"CO2",
+  // hidrokarbonlar
+  "CH4":"CH4", "C2H6":"C2H6", "C2H4":"C2H4", "C2H2":"C2H2",
+  // inorganik küçükler
+  "NH3":"NH3", "H2O":"H2O", "HCl":"HCl", "H2SO4":"H2SO4", "HNO3":"HNO3", "SO2":"SO2", "SO3":"SO3",
+  // bazlar/klorürler
+  "NaOH":"NaOH", "KOH":"KOH", "Ca(OH)2":"Ca(OH)2",
+  "NaCl":"NaCl", "KCl":"KCl", "CaCl2":"CaCl2", "BaCl2":"BaCl2",
+  // karbonat-bikarbonat
+  "NaHCO3":"NaHCO3", "Na2CO3":"Na2CO3", "H2CO3":"H2CO3", "CaCO3":"CaCO3",
+  // metal tuzları
+  "AgNO3":"AgNO3", "CuSO4":"CuSO4", "Fe":"Fe", "Fe2O3":"Fe2O3",
+  // ürünlerde gerekebilecek ekler
+  "Na2SO4":"Na2SO4", "K2SO4":"K2SO4", "BaSO4":"BaSO4", "AgCl":"AgCl", "NaNO3":"NaNO3"
+};
+
+// İsimler (tamamı tırnaklı)
+const NAMES = {
+  "H2":"Hidrojen", "O2":"Oksijen", "N2":"Azot", "Cl2":"Klor", "O3":"Ozon", "CO":"Karbonmonoksit", "CO2":"Karbondioksit",
+  "CH4":"Metan", "C2H6":"Etan", "C2H4":"Eten", "C2H2":"Etin",
+  "NH3":"Amonyak", "H2O":"Su", "HCl":"Hidroklorik Asit", "H2SO4":"Sülfürik Asit", "HNO3":"Nitrik Asit", "SO2":"Kükürt Dioksit", "SO3":"Kükürt Trioksit",
+  "NaOH":"Sodyum Hidroksit", "KOH":"Potasyum Hidroksit", "Ca(OH)2":"Kalsiyum Hidroksit",
+  "NaCl":"Sodyum Klorür", "KCl":"Potasyum Klorür", "CaCl2":"Kalsiyum Klorür", "BaCl2":"Baryum Klorür",
+  "NaHCO3":"Sodyum Bikarbonat", "Na2CO3":"Sodyum Karbonat", "H2CO3":"Karbonsu Asit", "CaCO3":"Kalsiyum Karbonat",
+  "AgNO3":"Gümüş Nitrat", "CuSO4":"Bakır(II) Sülfat", "Fe":"Demir", "Fe2O3":"Demir(III) Oksit",
+  "Na2SO4":"Sodyum Sülfat", "K2SO4":"Potasyum Sülfat", "BaSO4":"Baryum Sülfat", "AgCl":"Gümüş Klorür", "NaNO3":"Sodyum Nitrat"
+};
+
+const PALETTE = Object.keys(FORMULAE);
+
+/* ========== Kurallar: Ürün çıkarımı + özellikler ========== */
+const RULES = [
+  // Asit-baz
+  { id:'neutralization_hcl_naoh', match(r){ const e=Math.min(r["HCl"]||0, r["NaOH"]||0); if(e>0) return {p:{"NaCl":e,"H2O":e}, info:{type:'Nötralleşme', thermo:'Ekzotermik (~−57 kJ/mol)', note:'Asit + baz → tuz + su'}}; } },
+  { id:'neutralization_hcl_koh',  match(r){ const e=Math.min(r["HCl"]||0, r["KOH"]||0);  if(e>0) return {p:{"KCl":e, "H2O":e}, info:{type:'Nötralleşme', thermo:'Ekzotermik', note:'HCl + KOH → KCl + H₂O'}}; } },
+  { id:'neutralization_h2so4_naoh', match(r){ if((r["H2SO4"]||0)>=1 && (r["NaOH"]||0)>=2){ const e=Math.min(r["H2SO4"], Math.floor((r["NaOH"]||0)/2)); return {p:{"Na2SO4":e, "H2O":2*e}, info:{type:'Nötralleşme', thermo:'Ekzotermik', note:'H₂SO₄ + 2 NaOH → Na₂SO₄ + 2 H₂O'}}; } } },
+  { id:'neutralization_h2so4_koh',  match(r){ if((r["H2SO4"]||0)>=1 && (r["KOH"]||0)>=2){ const e=Math.min(r["H2SO4"], Math.floor((r["KOH"]||0)/2)); return {p:{"K2SO4":e, "H2O":2*e}, info:{type:'Nötralleşme', thermo:'Ekzotermik', note:'H₂SO₄ + 2 KOH → K₂SO₄ + 2 H₂O'}}; } } },
+  { id:'neutralization_hno3_naoh',  match(r){ const e=Math.min(r["HNO3"]||0, r["NaOH"]||0); if(e>0) return {p:{"NaNO3":e, "H2O":e}, info:{type:'Nötralleşme', thermo:'Ekzotermik', note:'HNO₃ + NaOH → NaNO₃ + H₂O'}}; } },
+
+  // Asit–karbonat (CO2 + H2O gaz/oluşum)
+  { id:'acid_carbonate_na', match(r){
+      if((r["HCl"]||0)>0 && (r["NaHCO3"]||0)>0){ const ex=Math.min(r["HCl"], r["NaHCO3"]); return {p:{"NaCl":ex,"CO2":ex,"H2O":ex}, info:{type:'Asit–karbonat', thermo:'Ekzotermik', note:'HCl + NaHCO₃ → NaCl + CO₂ + H₂O'}}; }
+      if((r["HCl"]||0)>=2 && (r["CaCO3"]||0)>0){ const ex=Math.min(Math.floor(r["HCl"]/2), r["CaCO3"]); if(ex>0) return {p:{"CaCl2":ex,"CO2":ex,"H2O":ex}, info:{type:'Asit–karbonat', thermo:'Ekzotermik', note:'2 HCl + CaCO₃ → CaCl₂ + CO₂ + H₂O'}}; }
+      if((r["HNO3"]||0)>0 && (r["NaHCO3"]||0)>0){ const ex=Math.min(r["HNO3"], r["NaHCO3"]); return {p:{"NaNO3":ex,"CO2":ex,"H2O":ex}, info:{type:'Asit–karbonat', thermo:'Ekzotermik', note:'HNO₃ + NaHCO₃ → NaNO₃ + CO₂ + H₂O'}}; }
+    }},
+
+  // Çökelme (AgCl)
+  { id:'precip_agcl', match(r){
+      const haveCl = (r["NaCl"]||0)+(r["KCl"]||0)+(r["CaCl2"]||0)+(r["BaCl2"]||0);
+      const e=Math.min(r["AgNO3"]||0, haveCl||0); if(!e) return;
+      if(r["NaCl"]){ const ex=Math.min(r["AgNO3"], r["NaCl"]); return {p:{"AgCl":ex,"NaNO3":ex}, info:{type:'Çökelme', thermo:'—', note:'AgNO₃ + NaCl → AgCl↓ + NaNO₃'}}; }
+      if(r["KCl"]){  const ex=Math.min(r["AgNO3"], r["KCl"]);  return {p:{"AgCl":ex}, info:{type:'Çökelme', thermo:'—', note:'AgCl beyaz çökeltisi'}}; }
+      if(r["CaCl2"]){const ex=Math.min(Math.floor((r["AgNO3"]||0)/2), r["CaCl2"]); if(ex>0) return {p:{"AgCl":2*ex}, info:{type:'Çökelme', thermo:'—', note:'2 AgNO₃ + CaCl₂ → 2 AgCl↓ + Ca(NO₃)₂ (temsili)'}}; }
+      if(r["BaCl2"]){const ex=Math.min(Math.floor((r["AgNO3"]||0)/2), r["BaCl2"]); if(ex>0) return {p:{"AgCl":2*ex}, info:{type:'Çökelme', thermo:'—', note:'2 AgNO₃ + BaCl₂ → 2 AgCl↓ + Ba(NO₃)₂ (temsili)'}}; }
+    }},
+
+  // BaSO4 çökeltisi
+  { id:'precip_baso4', match(r){ const ex=Math.min(r["BaCl2"]||0, r["H2SO4"]||0); if(ex>0) return {p:{"BaSO4":ex, "HCl":2*ex}, info:{type:'Çökelme', thermo:'—', note:'BaSO₄ beyaz çökeltisi oluşur'}}; }},
+
+  // Yanma / Oksidasyon (genel)
+  { id:'combustion', match(r){
+      const fuel = Object.keys(r).find(id=> /^C\d+H\d+(O\d+)?$/.test(id) || ['CO','H2','NH3'].includes(id));
+      if(!fuel || !r["O2"]) return;
+      const comp=parseFormulaStrict(fuel), x=comp.C||0, y=comp.H||0, z=comp.O||0;
+      const need = (fuel==='CO')? 0.5 : (fuel==='H2')? 0.5 : (fuel==='NH3')? 0.75 : (x + y/4 - z/2);
+      const ext=Math.min(r[fuel], Math.floor((r["O2"]||0)/need||0)); if(!(ext>0)) return;
+      const p={}; if(x) p["CO2"]=x*ext; const w=(fuel==='CO')?0:(y/2)*ext; if(w) p["H2O"]=w;
+      return {p, info:{type:'Yanma/oksidasyon', thermo:'Ekzotermik', note:`1 ${fuel} için ~${nice(need)} O₂ gerekir.`}};
+    }},
+
+  // Paslanma
+  { id:'rust', match(r){ const ex=Math.min(Math.floor((r["Fe"]||0)/4), Math.floor((r["O2"]||0)/3)); if(ex>0) return {p:{"Fe2O3":2*ex}, info:{type:'Oksitlenme (paslanma)', thermo:'Ekzotermik', note:'4 Fe + 3 O₂ → 2 Fe₂O₃'}}; }},
+
+  // Sentez HCl
+  { id:'synthesis_hcl', match(r){ const ex=Math.min(r["H2"]||0, r["Cl2"]||0); if(ex>0) return {p:{"HCl":2*ex}, info:{type:'Sentez', thermo:'Ekzotermik', note:'H₂ + Cl₂ → 2 HCl'}}; }}
+];
+
+/* ========== DOM ========== */
+const elPalette = document.getElementById('palette');
+const elLegend  = document.getElementById('legend');
+const dzR = document.getElementById('reactantsDZ');
+const elEqn = document.getElementById('eqn');
+const elBalance = document.getElementById('balance');
+const elAssist = document.getElementById('assistant');
+const elCompat = document.getElementById('compat');
+const elRxnInfo = document.getElementById('rxninfo');
+const elStatus = document.getElementById('status');
+const btnPlay = document.getElementById('btnPlay');
+const btnPause = document.getElementById('btnPause');
+const btnReset = document.getElementById('btnReset');
+const btnCam = document.getElementById('btnCam');
+const btnAuto = document.getElementById('btnAuto');
+const btnGrid = document.getElementById('btnGrid');
+const speed = document.getElementById('speed');
+const speedVal = document.getElementById('speedVal');
+const fpsEl = document.getElementById('fps');
+
+/* ========== 3D SAHNE ========== */
+const viewport = document.getElementById('viewport');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+viewport.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x071019);
+const camera = new THREE.PerspectiveCamera(55, viewport.clientWidth/viewport.clientHeight, 0.1, 500);
+camera.position.set(9,5,13);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff,.82));
+const dir = new THREE.DirectionalLight(0xffffff,.9); dir.position.set(7,9,12); scene.add(dir);
+const grid = new THREE.GridHelper(60, 60, 0x234, 0x123456); grid.material.opacity=0.12; grid.material.transparent=true; grid.visible=false; scene.add(grid);
+const axes = new THREE.AxesHelper(2); axes.visible=false; scene.add(axes);
+
+const world = new THREE.Group(); scene.add(world);
+const gR = new THREE.Group(); const gP = new THREE.Group(); world.add(gR); world.add(gP);
+
+addEventListener('resize', ()=>{
+  renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+  camera.aspect = viewport.clientWidth/viewport.clientHeight; camera.updateProjectionMatrix();
+});
+
+/* ========== Lejant / Palet ========== */
+function toColorCss(hex){ const c=new THREE.Color(hex); return `#${c.getHexString()}`; }
+function renderLegend(){
+  elLegend.innerHTML='';
+  Object.keys(COLORS).forEach(sym=>{
+    const item=document.createElement('div'); item.className='legend-item';
+    item.innerHTML = `<span class="legend-dot" style="background:${toColorCss(COLORS[sym])}"></span> ${sym}`;
+    elLegend.appendChild(item);
+  });
+}
+function primaryColor(id){
+  const primary={
+    "H2O":"O", "O2":"O", "N2":"N", "Cl2":"Cl", "O3":"O", "CO2":"C", "CO":"C",
+    "CH4":"C", "C2H6":"C", "C2H4":"C", "C2H2":"C", "NH3":"N", "HCl":"Cl", "H2SO4":"S", "HNO3":"N",
+    "NaOH":"Na", "KOH":"K", "Ca(OH)2":"Ca", "NaCl":"Na", "KCl":"K", "CaCl2":"Ca", "BaCl2":"Ba",
+    "NaHCO3":"Na", "Na2CO3":"Na", "H2CO3":"H", "CaCO3":"Ca", "AgNO3":"Ag", "CuSO4":"Cu", "Fe":"Fe", "Fe2O3":"Fe",
+    "Na2SO4":"Na", "K2SO4":"K", "BaSO4":"Ba", "AgCl":"Ag", "NaNO3":"Na"
+  };
+  return COLORS[primary[id]]||0x888888;
+}
+function renderPalette(){
+  elPalette.innerHTML='';
+  PALETTE.forEach(id=>{
+    const t=document.createElement('div'); t.className='mol-tile'; t.draggable=true; t.dataset.mol=id;
+    t.innerHTML=`<div class="legend-item" style="justify-content:center"><div class="legend-dot" style="background:${toColorCss(primaryColor(id))}"></div><div>${id}</div></div><div class="mol-name">${NAMES[id]||id}</div>`;
+    t.addEventListener('dragstart',e=> e.dataTransfer.setData('text/plain', id));
+    t.addEventListener('click',()=> showCompatSingle(id));
+    elPalette.appendChild(t);
+  });
+}
+
+/* ========== Formül parse (PARANTEZLİ) ========== */
+function parseFormulaStrict(str){
+  const s = str.replace(/\s+/g,'');
+  let i=0;
+  function parseGroup(){
+    const counts={};
+    while(i<s.length){
+      if(s[i]===')'){ break; }
+      if(s[i]==='('){
+        i++; const inner=parseGroup(); if(s[i]!==')') throw new Error('Parantez kapanmadı: '+str); i++;
+        const mult = readNum()||1; for(const e in inner){ counts[e]=(counts[e]||0)+inner[e]*mult; }
+        continue;
+      }
+      const el = readElem(); if(!el) break; const n = readNum()||1; counts[el]=(counts[el]||0)+n;
+    } return counts;
+  }
+  function readElem(){ const m=/^([A-Z][a-z]?)/.exec(s.slice(i)); if(!m) return null; i+=m[1].length; return m[1]; }
+  function readNum(){ const m=/^(\d+)/.exec(s.slice(i)); if(!m) return 0; i+=m[1].length; return parseInt(m[1],10); }
+  return parseGroup();
+}
+function scaleCounts(obj,s){ const o={}; for(const k in obj) o[k]=(obj[k]||0)*s; return o; }
+function sumCounts(list){ const t={}; list.forEach(o=>{ for(const k in o) t[k]=(t[k]||0)+o[k]; }); return t; }
+function eqCounts(a,b){ const keys=new Set([...Object.keys(a),...Object.keys(b)]); for(const k of keys){ if((a[k]||0)!==(b[k]||0)) return false; } return true; }
+function diffCounts(a,b){ const keys=new Set([...Object.keys(a),...Object.keys(b)]); const d={}; keys.forEach(k=> d[k]=(a[k]||0)-(b[k]||0)); return d; }
+function nice(x){ return Number.isInteger(x)? x : Number(x.toFixed(2)); }
+
+/* ========== Reaktan çipi ========== */
+function makeTag(id){
+  const tag=document.createElement('div'); tag.className='tag'; tag.dataset.mol=id; tag.dataset.qty='1';
+  tag.innerHTML=`<span class="qty">1×</span> ${id} <button data-act="inc">+</button> <button data-act="dec">−</button> <button data-act="del">×</button>`;
+  tag.addEventListener('click',(e)=>{
+    const act=e.target.getAttribute('data-act'); if(!act){ showCompatSingle(id); return; }
+    let q=parseInt(tag.dataset.qty);
+    if(act==='inc') q++;
+    if(act==='dec') q=Math.max(1,q-1);
+    if(act==='del'){ tag.remove(); refreshAll(); return; }
+    tag.dataset.qty=String(q); tag.querySelector('.qty').textContent=q+'×'; refreshAll();
+  });
+  return tag;
+}
+function getReactants(){
+  const c={}; dzR.querySelectorAll('.tag').forEach(t=>{ const id=t.dataset.mol; const q=parseInt(t.dataset.qty); c[id]=(c[id]||0)+q; }); return c;
+}
+['dragover','dragleave','drop'].forEach(type=> dzR.addEventListener(type, e=>{
+  if(type==='dragover'){ e.preventDefault(); dzR.style.borderColor='#5aa9ff'; }
+  if(type==='dragleave'){ dzR.style.borderColor='#294060'; }
+  if(type==='drop'){ e.preventDefault(); dzR.style.borderColor='#294060';
+    const id=e.dataTransfer.getData('text/plain'); if(!FORMULAE[id]) return;
+    dzR.appendChild(makeTag(id)); showCompatSingle(id); refreshAll();
+  }
+}));
+
+/* ========== Öneriler (tüm reaktanlar için) ========== */
+function inferProducts(reactants){
+  for(const rule of RULES){
+    const res = rule.match(reactants||{});
+    if(res) return res;
+  }
+  return null;
+}
+function getCompatFor(set){
+  const res=new Set();
+  PALETTE.forEach(cand=>{
+    const trial={...set, [cand]:(set[cand]||0)+1};
+    const ok=inferProducts(trial);
+    if(ok) res.add(cand);
+  });
+  // genel bilgiler
+  Object.keys(set).forEach(id=>{
+    if(/^C\d+H\d+(O\d+)?$/.test(id) || ['CO','H2','NH3','Fe'].includes(id)) res.add('O2');
+  });
+  Object.keys(set).forEach(k=> res.delete(k));
+  return [...res];
+}
+function showCompatSingle(clickedId){
+  const base=getReactants();
+  if(clickedId) base[clickedId]=(base[clickedId]||0)+1;
+
+  const list=getCompatFor(base);
+  elCompat.innerHTML='';
+  const title=document.createElement('div');
+  title.innerHTML=`<span class="kpill"><b>Seçim:</b> ${(Object.keys(base).length?Object.keys(base).join(' + '):clickedId)||'—'}</span>`;
+  elCompat.appendChild(title);
+
+  const box=document.createElement('div'); box.style.display='flex'; box.style.flexWrap='wrap'; box.style.gap='6px'; box.style.marginTop='6px';
+  if(list.length){
+    list.forEach(x=>{
+      const chip=document.createElement('span'); chip.className='kpill'; chip.textContent=x; chip.style.cursor='pointer'; chip.title='Reaktanlara eklemek için tıklayın';
+      chip.onclick=()=>{ dzR.appendChild(makeTag(x)); refreshAll(); };
+      box.appendChild(chip);
+    });
+  }else{
+    const chip=document.createElement('span'); chip.className='kpill'; chip.textContent='Bu set için kural bulunamadı. Genel: yanma → O₂; asit–baz; asit–karbonat; çökelme; oksitlenme.'; box.appendChild(chip);
+  }
+  elCompat.appendChild(box);
+
+  const set=new Set(list);
+  [...elPalette.querySelectorAll('.mol-tile')].forEach(tile=>{
+    tile.classList.remove('compatible','incompatible');
+    if(!list.length) return;
+    if(set.has(tile.dataset.mol)) tile.classList.add('compatible'); else tile.classList.add('incompatible');
+  });
+}
+elPalette.addEventListener('click', e=>{ const t=e.target.closest('.mol-tile'); if(t) showCompatSingle(t.dataset.mol); });
+dzR.addEventListener('click', e=>{ const tag=e.target.closest('.tag'); if(tag) showCompatSingle(tag.dataset.mol); });
+
+/* ========== Denklem + Denge (açıklamalı) ========== */
+function balanceExplainer(reactants, products){
+  const rEl = sumCounts(Object.entries(reactants).map(([k,v])=> scaleCounts(parseFormulaStrict(k), v)));
+  const pEl = sumCounts(Object.entries(products).map(([k,v])=> scaleCounts(parseFormulaStrict(k), v)));
+
+  if(Object.keys(products).length && eqCounts(rEl,pEl)){
+    return { status:`<span class="ok">DENGELİ</span>`, tip:'Her elementin toplam atom sayısı iki tarafta eşit. Katsayılar ortak çarpanla sadeleştirilebilir.' };
+  }
+  if(!Object.keys(products).length){
+    return { status:'—', tip:'Uygun partner ekleyin (Öneriler panelinden). Ürünler otomatik belirlenecek.' };
+  }
+  const d=diffCounts(rEl,pEl);
+  const parts=Object.entries(d).map(([k,v])=>`${k}:${v>0?('+'+v):v}`).join(', ');
+  const need=Object.fromEntries(Object.entries(d).filter(([_,v])=>v>0));
+  const steps=[];
+  if('O' in need) steps.push('O eksik → O₂ ekleyin veya O içeren türün katsayısını artırın.');
+  if('H' in need) steps.push('H eksik → H₂O ekleyin ya da H içeren türlerin katsayısını büyütün.');
+  if('Na' in need && 'Cl' in need) steps.push('Na & Cl eksik → HCl + NaOH → NaCl + H₂O.');
+  if('Ag' in need && 'Cl' in need) steps.push('Ag & Cl eksik → AgNO₃ + NaCl → AgCl + NaNO₃.');
+  if(!steps.length) steps.push('Eksik elementleri içeren partner ekleyin veya katsayıları birlikte ölçekleyin.');
+  return { status:`<span class="warn">DENGESİZ</span> — fark [ ${parts} ]`, tip:'Adımlar: '+steps.join(' ') };
+}
+
+function updateEquationAndBalance(){
+  const r = getReactants();
+  const guess = inferProducts(r) || {p:{}, info:{type:'—',thermo:'—',note:'Uyumlu partner ekleyin.'}};
+  const p = guess.p;
+
+  const rStr = Object.entries(r).map(([k,v])=>`${v>1?v+' ':''}${k}`).join(' + ') || '—';
+  const pStr = Object.entries(p).map(([k,v])=>`${v>1?v+' ':''}${k}`).join(' + ') || '—';
+  elEqn.textContent = `${rStr} → ${pStr}`;
+
+  const bal = balanceExplainer(r,p); elBalance.innerHTML = bal.status; elAssist.textContent = bal.tip;
+
+  elRxnInfo.innerHTML = `
+    <div><span class="kpill"><b>Tür:</b> ${guess.info?.type||'—'}</span></div>
+    <div><span class="kpill"><b>Termokimya:</b> ${guess.info?.thermo||'—'}</span></div>
+    <div><span class="kpill"><b>Açıklama:</b> ${guess.info?.note||'—'}</span></div>
+  `;
+
+  return {r,p};
+}
+
+/* ========== 3D Molekül (VSEPR şablonları + etiket) ========== */
+const V = {};
+const rad = d => d*Math.PI/180;
+const TET = [ new THREE.Vector3( 1, 1, 1), new THREE.Vector3(-1,-1, 1), new THREE.Vector3(-1, 1,-1), new THREE.Vector3( 1,-1,-1) ].map(v=>v.normalize());
+
+function diatomic(id, a, L, R){ V[id]={ atoms:[ {el:L,p:new THREE.Vector3(-a/2,0,0)}, {el:R,p:new THREE.Vector3(a/2,0,0)} ], bonds:[[0,1]] }; }
+diatomic('H2',0.74,'H','H'); diatomic('O2',1.21,'O','O'); diatomic('N2',1.10,'N','N'); diatomic('Cl2',1.99,'Cl','Cl'); diatomic('CO',1.13,'C','O');
+V["CO2"]={ atoms:[ {el:'O',p:new THREE.Vector3(-1.16,0,0)}, {el:'C',p:new THREE.Vector3(0,0,0)}, {el:'O',p:new THREE.Vector3(1.16,0,0)} ], bonds:[[0,1],[1,2]] };
+(()=>{ const OH=0.96,a=rad(104.5)/2; V["H2O"]={ atoms:[ {el:'O',p:new THREE.Vector3(0,0,0)}, {el:'H',p:new THREE.Vector3( Math.sin(a)*OH,0, Math.cos(a)*OH)}, {el:'H',p:new THREE.Vector3(-Math.sin(a)*OH,0, Math.cos(a)*OH)} ], bonds:[[0,1],[0,2]] };})();
+(()=>{ const NH=1.01,h=0.3; V["NH3"]={ atoms:[ {el:'N',p:new THREE.Vector3(0,h,0)}, {el:'H',p:new THREE.Vector3( NH,0,-.2*NH)}, {el:'H',p:new THREE.Vector3(-NH,0,-.2*NH)}, {el:'H',p:new THREE.Vector3( 0,0, .9*NH)} ], bonds:[[0,1],[0,2],[0,3]] };})();
+(()=>{ const CH=1.09,s=CH/Math.sqrt(3); V["CH4"]={ atoms:[ {el:'C',p:new THREE.Vector3(0,0,0)}, ...TET.map(v=>({el:'H',p:v.clone().multiplyScalar(s)})) ], bonds:[[0,1],[0,2],[0,3],[0,4]] };})();
+(()=>{ const CC=1.20,CH=1.06; V["C2H2"]={ atoms:[ {el:'H',p:new THREE.Vector3(-CH-CC/2,0,0)}, {el:'C',p:new THREE.Vector3(-CC/2,0,0)}, {el:'C',p:new THREE.Vector3( CC/2,0,0)}, {el:'H',p:new THREE.Vector3( CH+CC/2,0,0)} ], bonds:[[0,1],[1,2],[2,3]] };})();
+(()=>{ const CC=1.34,CH=1.09,a=rad(120); V["C2H4"]={ atoms:[ {el:'C',p:new THREE.Vector3(-CC/2,0,0)}, {el:'C',p:new THREE.Vector3( CC/2,0,0)}, {el:'H',p:new THREE.Vector3(-CC/2 + Math.cos(a)*CH,0, Math.sin(a)*CH)}, {el:'H',p:new THREE.Vector3(-CC/2 + Math.cos(-a)*CH,0, Math.sin(-a)*CH)}, {el:'H',p:new THREE.Vector3( CC/2 - Math.cos(a)*CH,0,-Math.sin(a)*CH)}, {el:'H',p:new THREE.Vector3( CC/2 - Math.cos(-a)*CH,0,-Math.sin(-a)*CH)} ], bonds:[[0,1],[0,2],[0,3],[1,4],[1,5]] };})();
+(()=>{ const CC=1.54,CH=1.09,r=CH; const rot=a=> new THREE.Matrix4().makeRotationX(a);
+  const tri=[ new THREE.Vector3(0, r,0), new THREE.Vector3(0,-r/2, r*Math.sqrt(3)/2), new THREE.Vector3(0,-r/2,-r*Math.sqrt(3)/2) ];
+  const tri2=tri.map(v=> v.clone().applyMatrix4(rot(rad(60))).add(new THREE.Vector3(CC,0,0)));
+  V["C2H6"]={ atoms:[ {el:'C',p:new THREE.Vector3(0,0,0)}, {el:'C',p:new THREE.Vector3(CC,0,0)}, {el:'H',p:tri[0]}, {el:'H',p:tri[1]}, {el:'H',p:tri[2]}, {el:'H',p:tri2[0]}, {el:'H',p:tri2[1]}, {el:'H',p:tri2[2]} ], bonds:[[0,1],[0,2],[0,3],[0,4],[1,5],[1,6],[1,7]] };})();
+diatomic('HCl',1.27,'H','Cl');
+V["NaCl"]={ atoms:[ {el:'Na',p:new THREE.Vector3(-1.2,0,0)}, {el:'Cl',p:new THREE.Vector3(1.2,0,0)} ], bonds:[] };
+V["NaOH"]={ atoms:[ {el:'Na',p:new THREE.Vector3(1.8,0,0)}, {el:'O',p:new THREE.Vector3(0,0,0)}, {el:'H',p:new THREE.Vector3(0.96,0,0)} ], bonds:[[1,2]] };
+V["CaO"]={ atoms:[ {el:'Ca',p:new THREE.Vector3(-1.5,0,0)}, {el:'O',p:new THREE.Vector3(1.5,0,0)} ], bonds:[] };
+V["Fe"]={ atoms:[ {el:'Fe',p:new THREE.Vector3(0,0,0)} ], bonds:[] };
+V["AgCl"]={ atoms:[ {el:'Ag',p:new THREE.Vector3(-1.3,0,0)}, {el:'Cl',p:new THREE.Vector3(1.3,0,0)} ], bonds:[] };
+V["BaSO4"]={ atoms:[ {el:'Ba',p:new THREE.Vector3(-1.6,0,0)}, {el:'S',p:new THREE.Vector3(0.6,0,0)}, {el:'O',p:new THREE.Vector3(1.6,0,0)} ], bonds:[[1,2]] };
+
+function atomMesh(el, r=0.28){
+  const scale = {H:.22, C:.30, O:.30, N:.30, Cl:.35, S:.34, Na:.40, K:.42, Ca:.42, Ba:.46, Fe:.38, Ag:.42, Cu:.40};
+  const geom = new THREE.SphereGeometry((scale[el]||r), 32, 32);
+  const mat  = new THREE.MeshPhysicalMaterial({ color: COLORS[el]||0x888, roughness:.35, clearcoat:.5 });
+  return new THREE.Mesh(geom, mat);
+}
+function bondMesh(a,b, r=0.05){
+  const v=new THREE.Vector3().subVectors(b,a), len=v.length();
+  const cyl=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,20), new THREE.MeshStandardMaterial({color:0xbcd3ff, roughness:.45}));
+  cyl.position.copy(a).addScaledVector(v,0.5);
+  cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), v.clone().normalize());
+  return cyl;
+}
+function makeLabelSprite(text){
+  const ratio=Math.min(devicePixelRatio||1,2), pad=14*ratio, font=26*ratio;
+  const tmp=document.createElement('canvas').getContext('2d'); tmp.font=`${font}px system-ui,Segoe UI,Roboto,Ubuntu`; const w=Math.ceil(tmp.measureText(text).width+pad*2), h=Math.ceil(font+pad*2);
+  const p2=n=>2**Math.ceil(Math.log2(Math.max(64,n))); const c=document.createElement('canvas'); c.width=p2(w); c.height=p2(h); const ctx=c.getContext('2d');
+  ctx.fillStyle='rgba(8,18,28,0.88)'; ctx.fillRect(0,0,c.width,c.height); ctx.strokeStyle='#27405c'; ctx.lineWidth=2*ratio; ctx.strokeRect(1,1,c.width-2,c.height-2);
+  ctx.font=`${font}px system-ui,Segoe UI,Roboto,Ubuntu`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.strokeStyle='rgba(0,0,0,0.5)'; ctx.lineWidth=4*ratio; ctx.strokeText(text,c.width/2,c.height/2); ctx.fillStyle='#eaf4ff'; ctx.fillText(text,c.width/2,c.height/2);
+  const tex=new THREE.CanvasTexture(c); tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
+  const spr=new THREE.Sprite(new THREE.SpriteMaterial({map:tex, transparent:true})); const W=2.2, H=W*(c.height/c.width); spr.scale.set(W,H,1); spr.userData.isLabel=true; return spr;
+}
+
+function buildMol(id){
+  const g=new THREE.Group(); g.userData={ id };
+  const tpl = V[id];
+  if(tpl){
+    const atoms = tpl.atoms.map(a=>{ const m=atomMesh(a.el); m.position.copy(a.p); g.add(m); return m; });
+    (tpl.bonds||[]).forEach(([i,j])=> g.add(bondMesh(atoms[i].position, atoms[j].position)));
+  }else{
+    const counts=parseFormulaStrict(id); const atoms=[]; const total=Object.values(counts).reduce((s,x)=>s+x,0);
+    const GA=Math.PI*(3-Math.sqrt(5)); const R= total<=2? 0.8: (1+0.12*total); let k=0;
+    for(const el in counts){
+      for(let i=0;i<counts[el];i++){
+        const y=1-(k/(total-1||1))*2; const r=Math.sqrt(1-y*y); const th=GA*k++;
+        const p=new THREE.Vector3(Math.cos(th)*r, y, Math.sin(th)*r).multiplyScalar(R);
+        const m=atomMesh(el); m.position.copy(p); g.add(m); atoms.push(m);
+      }
+    }
+    if(atoms.length<=8){
+      const lines=new THREE.Group();
+      for(let i=0;i<atoms.length;i++) for(let j=i+1;j<atoms.length;j++){
+        const ai=atoms[i].position, aj=atoms[j].position;
+        if(ai.distanceTo(aj)<(R*1.1)) lines.add(bondMesh(ai,aj,0.05));
+      }
+      g.add(lines);
+    }
+  }
+  const label = makeLabelSprite(id + (NAMES[id]?` — ${NAMES[id]}`:'')); label.position.set(0,1.6,0); g.add(label);
+  return g;
+}
+
+/* ========== Yerleşim (karışmayı önleyen halka düzeni) ========== */
+function layoutReactants(r){
+  gR.clear();
+  const items=[]; Object.entries(r).forEach(([id,q])=>{ for(let i=0;i<q;i++) items.push(id); });
+  const R=Math.max(7, 1.2*items.length); const gap=items.length? (Math.PI*2/items.length):0;
+  items.forEach((id,i)=>{ const g=buildMol(id); const ang=i*gap; g.position.set(Math.cos(ang)*R,0,Math.sin(ang)*R); g.userData.home=g.position.clone(); gR.add(g); });
+}
+function layoutProducts(p){
+  gP.clear();
+  const items=[]; Object.entries(p).forEach(([id,q])=>{ for(let i=0;i<q;i++) items.push(id); });
+  const R=Math.max(3, 0.9*items.length); const gap=items.length? (Math.PI*2/items.length):0;
+  items.forEach((id,i)=>{ const g=buildMol(id); const ang=i*gap; g.position.set(Math.cos(ang)*R,0,Math.sin(ang)*R); g.visible=false; gP.add(g); });
+}
+
+/* ========== Sim durumu ve UI ========== */
+let playing=false, t=0, speedMul=1.0, autoRotate=false;
+btnReset.addEventListener('click', resetSim);
+btnPlay.addEventListener('click', ()=>{ playing=true; btnPlay.disabled=true; btnPause.disabled=false; elStatus.textContent='Tepkime oynatılıyor…'; });
+btnPause.addEventListener('click', ()=>{ playing=false; btnPlay.disabled=false; btnPause.disabled=true; elStatus.textContent='Durduruldu'; });
+btnCam.addEventListener('click', ()=>{ controls.reset(); camera.position.set(9,5,13); });
+btnAuto.addEventListener('click', ()=>{ autoRotate=!autoRotate; btnAuto.textContent= autoRotate? '⤾ Otomatik Döndür: Açık':'⤾ Otomatik Döndür: Kapalı'; });
+btnGrid.addEventListener('click', ()=>{ const v=!(grid.visible||axes.visible); grid.visible=v; axes.visible=v; btnGrid.textContent=v?'🧭 Kılavuz: Açık':'🧭 Kılavuz: Kapalı'; });
+speed.addEventListener('input', ()=>{ speedMul=parseFloat(speed.value); speedVal.textContent=speedMul.toFixed(2)+'x'; });
+
+function resetSim(){ playing=false; t=0; btnPlay.disabled=false; btnPause.disabled=true; elStatus.textContent='Hazır'; refreshAll(); }
+
+/* ========== Eşitleme (DOM değişince hesapla) ========== */
+const obs=new MutationObserver(()=> refreshAll()); obs.observe(dzR,{childList:true, subtree:false});
+
+/* ========== Ana hesap & eşitleme ========== */
+function computeAndLayout(){
+  const {r,p} = updateEquationAndBalance();
+  layoutReactants(r); layoutProducts(p); // ürünler 3D’de hazırlanır ama görünmez; animasyonla ortaya çıkar
+}
+function refreshAll(){ computeAndLayout(); showCompatSingle(); return true; }
+
+/* ========== Animasyon (ürün tepkime bitmeden görünmez) ========== */
+let last=performance.now(), acc=0, frames=0, fps=0;
+function animate(now=performance.now()){
+  requestAnimationFrame(animate);
+  const dt=(now-last)/1000; last=now; acc+=dt; frames++; if(acc>=0.5){ fps=Math.round(frames/acc); fpsEl.textContent=fps+' fps'; acc=0; frames=0; }
+  if(autoRotate) world.rotation.y += 0.28*dt;
+
+  if(playing){
+    t+=dt*0.55*speedMul; const ph=Math.min(t,1.0);
+    // Reaktanlar merkeze akıp kaybolur
+    gR.children.forEach(g=>{
+      const start=g.userData.home||new THREE.Vector3(); const target=new THREE.Vector3(0,0,0);
+      const f=ph<0.5? (ph/0.5):1.0; g.position.copy(start).lerp(target, easeInOutCubic(f));
+      if(ph>0.45){ setOpacity(g, THREE.MathUtils.clamp(1-(ph-0.45)/0.25,0,1)); if(ph>=0.7) g.visible=false; }
+      g.children.forEach(ch=>{ if(ch.userData&&ch.userData.isLabel) ch.quaternion.copy(camera.quaternion); });
+    });
+    // Ürünler sadece son safhada görünür
+    if(ph>=0.6){
+      const R=Math.max(2,0.9*gP.children.length);
+      gP.children.forEach((g,i)=>{
+        g.visible=true; // şimdi görün
+        const ang=(i/gP.children.length)*Math.PI*2; const home=new THREE.Vector3(Math.cos(ang)*R,0,Math.sin(ang)*R);
+        const from=new THREE.Vector3(0.7,0,0);
+        const f=(ph-0.6)/0.4; g.position.copy(from).lerp(home, easeOutCubic(f));
+        setOpacity(g, THREE.MathUtils.clamp((f-0.1)/0.9,0,1));
+        g.children.forEach(ch=>{ if(ch.userData&&ch.userData.isLabel) ch.quaternion.copy(camera.quaternion); });
+      });
+    }
+    if(t>=1){ playing=false; btnPlay.disabled=false; btnPause.disabled=true; elStatus.textContent='Tepkime tamamlandı'; }
+  }
+
+  controls.update(); renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+
+function setOpacity(obj,a){ obj.traverse(o=>{ if(o.material&&'opacity' in o.material){ o.material.transparent=true; o.material.opacity=a; } }); }
+function easeInOutCubic(x){ return x<0.5 ? 4*x*x*x : 1 - Math.pow(-2*x+2,3)/2; }
+function easeOutCubic(x){ return 1 - Math.pow(1-x,3); }
+
+/* ========== Başlat ========== */
+renderPalette(); renderLegend(); refreshAll();
+</script>
+</body>
+</html>
